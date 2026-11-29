@@ -1,0 +1,51 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Local SQLite databases & cache data
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.parquet
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+htmlcov/
+.coverage
+*.egg-info/
+dist/
+build/
+
+# Node / pnpm / Vite / Playwright / Storybook
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/storybook-static/
+frontend/playwright-report/
+frontend/test-results/
+*.tsbuildinfo
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json
+.claude/worktrees/
+.superpowers/
