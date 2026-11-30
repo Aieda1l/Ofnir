@@ -1,0 +1,43 @@
+[project]
+name = "ofnir-backend"
+version = "0.1.0"
+description = "Ofnir local-first AI equity research backend"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.135.0",
+    "uvicorn[standard]",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "httpx>=0.28",
+    "edgartools>=6.0",
+    "python-dotenv",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "pyright",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--basetemp=.pytest_cache/basetemp"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["ofnir", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+include = ["ofnir", "tests"]
+extraPaths = ["."]
