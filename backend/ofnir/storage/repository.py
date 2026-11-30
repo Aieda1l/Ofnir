@@ -33,6 +33,14 @@ def _from_iso_utc(value: str) -> datetime:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
+def _is_fts5_syntax_error(exc: sqlite3.OperationalError) -> bool:
+    message = str(exc).lower()
+    return any(
+        marker in message
+        for marker in ("fts5", "no such column", "unterminated", "malformed match")
+    )
+
+
 class StorageRepository:
     """SQLite-backed append-only cache, point-in-time facts, and thesis store."""
 
@@ -192,7 +200,9 @@ class StorageRepository:
         with self._connect() as conn:
             try:
                 rows = conn.execute(sql, (normalized_ticker, cleaned_query, limit)).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                if not _is_fts5_syntax_error(exc):
+                    raise
                 escaped = '"' + cleaned_query.replace('"', '""') + '"'
                 rows = conn.execute(sql, (normalized_ticker, escaped, limit)).fetchall()
 

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import ast
+import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from ofnir.config import Settings, get_settings
 from ofnir.storage.db import init_db
 from ofnir.storage.models import (
@@ -330,3 +333,49 @@ def test_facts_prices_macro_and_pure_models_isolation(tmp_path: Path) -> None:
                 imported.add(node.module)
         assert "sqlite3" not in imported
         assert not any(mod.endswith(".db") or mod == "db" for mod in imported)
+
+
+def test_fts5_ticker_unindexed_and_syntax_error_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = StorageRepository(tmp_path / "ofnir.db")
+    cache_id = repo.append_cache_record(_make_cache_record(ticker="VETO"))
+    repo.insert_filing_chunks(
+        [
+            FilingChunk(
+                cache_record_id=cache_id,
+                ticker="VETO",
+                form_type="10-K",
+                section_title="Item 1A. Risk Factors",
+                filed_at="2026-03-01",
+                chunk_index=0,
+                content="Annual 10-K filing discussing liquidity covenants and debt maturity.",
+            )
+        ]
+    )
+
+    # Ticker column is UNINDEXED, so searching for the ticker name itself must not false-match
+    assert repo.search_filing_chunks("VETO", "veto", limit=5) == []
+
+    # Hyphenated FTS5 syntax errors (e.g. '10-K' parsed as column K) fall back to quoted phrase
+    hyphen_matches = repo.search_filing_chunks("VETO", "10-K", limit=5)
+    assert len(hyphen_matches) == 1
+    assert "<mark>10-K</mark>" in hyphen_matches[0]["snippet"]
+
+    # Non-syntax OperationalError (e.g. database is locked) must propagate without retrying
+    calls = 0
+
+    class _LockedConn:
+        def execute(self, *_args: object, **_kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            raise sqlite3.OperationalError("database is locked")
+
+    @contextmanager
+    def _locked_connect():
+        yield _LockedConn()
+
+    monkeypatch.setattr(repo, "_connect", _locked_connect)
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        repo.search_filing_chunks("VETO", "liquidity", limit=5)
+    assert calls == 1

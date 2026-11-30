@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_filing_chunks_ticker
     ON filing_chunks (ticker, filed_at DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS filing_chunks_fts USING fts5(
-    ticker,
+    ticker UNINDEXED,
     section_title,
     content,
     content='filing_chunks',
