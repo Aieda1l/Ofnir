@@ -24,9 +24,18 @@ class Settings(BaseSettings):
     finnhub_api_key: str = ""
     twelvedata_api_key: str = ""
     massive_api_key: str = ""
+    ofnir_primary_llm: str = ""
+    ofnir_secondary_llm: str = ""
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    chatgpt2api_base_url: str = ""
+    chatgpt2api_api_key: str = ""
+    chatgpt2api_model: str = "auto"
+    chatgpt2api_thinking_effort: str = ""
+    ofnir_local_llm_base_url: str = ""
+    ofnir_local_llm_model: str = "llama3.1"
 
 
 def get_settings() -> Settings:

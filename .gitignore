@@ -39,6 +39,7 @@ frontend/.vite/
 frontend/storybook-static/
 frontend/playwright-report/
 frontend/test-results/
+frontend/e2e-screenshots/
 *.tsbuildinfo
 
 # IDE & OS

@@ -1,67 +1,76 @@
-# Ofnir — System Architecture
+# Ofnir - System Architecture
 
-**Status:** Architecture Locked (Milestone 0, 2026-11-29 — pre-code; will be updated to reflect implemented modules as each milestone passes verification)
+**Status:** Implemented & Verified (Phases A-E Complete, 2026-12-06)
 
 ## 1. High-Level Topology
 
-Ofnir is a single-user, local-first equity research workstation running as two lightweight local processes in development (or FastAPI serving the built Vite SPA bundle):
+Ofnir is a single-user, local-first equity research and investment intelligence platform. In production or single-port local operation, FastAPI serves both `/api/*` endpoints and the built Vite SPA (`frontend/dist`) on one port; in frontend development, Vite proxies `/api/*` to FastAPI:
 
 ```text
-[Browser UI: Vite + React 19 + TS + Tailwind v4 + Recharts v3]
-        |  REST JSON + Server-Sent Events (SSE)
+[Browser UI: Vite 6 + React 19 + TypeScript + Tailwind CSS v4 + Radix UI + Recharts v3]
+        |  REST JSON + Native Server-Sent Events (SSE)
         v
 [FastAPI Backend (Python 3.13, uv, single process)]
-  ├── providers/     Strict Protocol adapters (SEC EDGAR, Tiingo, Finnhub, FRED) + token-bucket limiter
-  ├── storage/       SQLite (WAL + FTS5 + JSON1) append-only cache, facts, bars, macro & theses
-  ├── quant/         100% deterministic financial ratios, Reverse-DCF solver & 12m/3y/5y scenarios
-  ├── risk/          Non-overridable deterministic Hard Risk Gate (CLEAR / CAUTION / VETO)
-  ├── llm/           [Milestone 2] Thin LLMClient protocol over official SDKs (Anthropic + OpenAI/Gemini)
-  ├── agents/        [Milestone 2] 3 Qualitative Specialists + Adversarial Bull/Bear + Numeric Verifier
-  └── api/           FastAPI routers, Pydantic v2 schemas, native EventSourceResponse SSE
+  |-- providers/     Protocol adapters (SEC EDGAR, Tiingo, Finnhub, FRED/ALFRED, HTTP LLM adapters)
+  |                  + token-bucket rate limiter, bounded retry/backoff & 8-ticker offline fixtures
+  |-- storage/       SQLite (WAL + FTS5 + JSON1) versioned migrations, atomic writes & PIT queries
+  |-- quant/         Pure-Python fundamentals, forensic scores, sector-aware valuation & Reverse-DCF
+  |-- risk/          Non-overridable context-aware Hard Risk Gate (CLEAR/CAUTION/VETO/INSUFFICIENT_DATA)
+  |-- discovery/     Broad-universe eligibility/liquidity filters, peer-relative QVM & trap detectors
+  |-- portfolio/     Holdings concentration, covariance shrinkage, stress/ES & sizing recommendations
+  |-- thesis/        Versioned falsifiable thesis ledger & material-event health monitoring
+  |-- validation/    Point-in-time walk-forward lab, 6-strategy benchmarks, paper book & Brier calibration
+  |-- llm/           Thin provider-agnostic LLMClient protocol, LLMRouter & offline deterministic client
+  |-- agents/        Prompt-injection sanitizer, 3 specialists, blind Bull/Bear & deterministic verifier
+  \-- api/           FastAPI app, Pydantic v2 schemas, native EventSourceResponse SSE & SPA static mount
 ```
 
 ## 2. Hard Architectural Boundaries
 
-1. **Zero Vendor SDK Leakage:** Only modules inside `backend/ofnir/providers/` may import `edgar` (`edgartools`) or perform external financial HTTP requests. Only modules inside `backend/ofnir/llm/` (Milestone 2) may import `anthropic`, `openai`, or `google.genai`. Automated tests enforce this boundary.
-2. **Deterministic Math Only:** `backend/ofnir/quant/` and `backend/ofnir/risk/` are pure Python modules with zero network, zero database, and zero LLM dependencies. Every ratio, Reverse-DCF implied growth rate, sensitivity grid cell, probability-weighted scenario return, and Hard Risk Gate status is deterministically computed and unit-tested.
-3. **Append-Only Provenance:** Every fetched payload is persisted in SQLite with immutable `cache_record_id` (UUID/hash), `source`, `endpoint_or_accession`, `as_of_date`, `filed_at` (when applicable), `retrieved_at` (UTC ISO-8601), `ttl_seconds`, and `payload_json`. Re-runs within TTL return cached data with zero external requests.
-4. **Non-Overridable Hard Risk Gate:** `backend/ofnir/risk/gate.py` evaluates deterministic solvency, coverage, dilution, cash-flow quality, and cached-filing going-concern signals independently of valuation upside. Any tripped veto rule forces `status = "VETO"` at the top level of the dossier response and cannot be averaged away.
-5. **Offline Fixture Mode (`OFNIR_OFFLINE_FIXTURE_MODE=true`):** Deterministic local fixtures seed realistic SEC filings, XBRL facts, Tiingo prices, Finnhub news, and FRED macro records (including both a healthy benchmark ticker and a deliberate `VETO` stress-test ticker) so the entire app and Playwright suite run reproducibly with zero external API keys.
+1. **Zero Vendor SDK / HTTP Leakage:** Only `backend/ofnir/providers/` imports `edgar` (`edgartools`) or performs outbound HTTP requests (including LLM HTTP calls in `providers/llm_adapters.py`). `quant/`, `risk/`, `discovery/`, `portfolio/`, `thesis/`, `validation/`, `agents/`, and `api/` remain strictly isolated from external I/O SDKs, enforced by automated AST/import tests.
+2. **Deterministic Math Only:** All financial metrics, XBRL quarterly reconstructions, Reverse-DCF bisection solutions, sensitivity grids, scenario returns, Monte Carlo distributions, discovery scores, risk gates, portfolio covariance/stress analytics, and Brier calibration scores are computed deterministically in Python—never by an LLM.
+3. **Point-in-Time & Append-Only Provenance:** Every fetched payload is persisted atomically in SQLite with immutable `cache_record_id`, `source`, `as_of_date`, `filed_at`, `retrieved_at`, `ttl_seconds`, `status`, and `content_hash`. Point-in-time queries filter strictly on `filed_at` / ALFRED `realtime_start <= as_of_date` to prevent restatement or look-ahead leakage.
+4. **Non-Overridable Hard Risk Gate:** `backend/ofnir/risk/gate.py` adapts thresholds by business model (`operating`, `bank`, `reit`, `high_growth`, etc.) and scans cached FTS5 filing chunks for going-concern red flags. Missing core inputs yield `INSUFFICIENT_DATA` rather than `CLEAR`; any tripped veto rule forces top-level `VETO` regardless of valuation upside.
+5. **Prompt-Injection Defense & Deterministic Verification:** `backend/ofnir/agents/sanitize.py` neutralizes untrusted instructions inside external filings/news before LLM consumption. Structured claims (`reported_fact`, `calculated_fact`, `interpretation`, `forecast`, `assumption`, `contradiction`) require `cache_record_id` provenance and are checked by `agents/verifier.py` against deterministic quant outputs.
+6. **Deterministic Offline Verification (`OFNIR_OFFLINE_FIXTURE_MODE=true`):** Seeds 8 realistic multi-sector fixtures (`MSFT`, `VETO`, `ACME`, `NOVA`, `JPMX`, `OXYZ`, `UTIL`, `CYCL`) so all backend suites, Storybook stories, and Playwright E2E/accessibility checks execute reproducibly with zero external API keys.
 
-## 3. Data Layer Schema Contract (SQLite WAL + FTS5)
+## 3. Data Layer Schema (SQLite WAL + FTS5)
 
-SQLite runs with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA foreign_keys=ON;`:
+SQLite runs with `PRAGMA journal_mode=WAL;`, `PRAGMA busy_timeout=5000;`, `PRAGMA synchronous=NORMAL;`, `PRAGMA foreign_keys=ON;` across 18 tables (`backend/ofnir/storage/db.py`):
 
-- `cache_records` — append-only provenance ledger (`id`, `ticker`, `provider`, `record_type`, `as_of_date`, `filed_at`, `retrieved_at`, `ttl_seconds`, `content_hash`, `raw_json`, `summary_text`).
-- `filing_chunks` + `filing_chunks_fts` (`FTS5`, synced via SQLite triggers) — indexed filing sections (10-K Item 1A/7/8, 10-Q MD&A/footnotes) referencing `cache_record_id` for sub-millisecond `bm25` + `snippet()` retrieval and deterministic going-concern scanning.
-- `financial_facts` — normalized point-in-time annual/quarterly line items (`ticker`, `metric`, `fiscal_year`, `fiscal_period`, `period_end`, `filed_at`, `accession_no`, `value`, `unit`, `cache_record_id`).
-- `price_bars` — daily adjusted/unadjusted OHLCV (`ticker`, `trade_date`, `open`, `high`, `low`, `close`, `adj_close`, `volume`, `cache_record_id`).
-- `macro_observations` — FRED/ALFRED series observations (`series_id`, `obs_date`, `realtime_start`, `value`, `cache_record_id`).
-- `dossier_runs` — persisted analysis snapshots (`run_id`, `ticker`, `created_at`, `quant_json`, `risk_json`, `qualitative_json`, `data_freshness_json`, `is_placeholder_fixture`).
-- `thesis_checkpoints` — immutable user investment journal (`id`, `ticker`, `run_id`, `created_at`, `stance`, `conviction_notes`, `kpis_json`, `invalidation_triggers_json`, `catalysts_json`, `valuation_snapshot_json`).
+- **Provenance & Filings:** `schema_migrations`, `cache_records`, `filings`, `filing_chunks`, `filing_chunks_fts` (FTS5 virtual table synced via triggers).
+- **Point-in-Time Market & Financial Data:** `financial_facts` (with `period_start`, `duration_days`, `form_type`, `xbrl_tag`, `is_derived`), `price_bars` (with CHECK constraints), `corporate_actions`, `insider_transactions`, `macro_observations`, `security_master`.
+- **Research, Portfolio & Validation Ledgers:** `dossier_runs`, `thesis_checkpoints` (append-only versioned theses), `portfolio_holdings`, `paper_trades`, `paper_portfolio_snapshots`, `validation_experiments`, `catalyst_outcomes`.
 
-## 4. Provider Adapter Contracts ($0 MVP Stack)
+## 4. Provider Adapter Stack ($0 Financial Data Cost)
 
-| Protocol | Implementation | Rate Limit Guard | Notes |
+| Protocol / Module | Implementation | Rate Limit / Reliability Controls | Notes |
 | :--- | :--- | :--- | :--- |
-| `FilingsProvider` | `SecEdgarProvider` (`edgartools`) | `<= 8 req/sec` token bucket | Mandatory `OFNIR_SEC_USER_AGENT`; caches 10-K/10-Q text chunks |
-| `FundamentalsProvider` | `SecEdgarXbrlProvider` (`data.sec.gov` / `edgartools`) | Shared SEC bucket | Preserves `accn` + `filed_at`; zero silent restatement overwrite |
-| `PriceProvider` | `TiingoPriceProvider` (`httpx`) | `<= 45 req/hr`, `<= 900/day` | Incremental `startDate` delta fetches; 30+ yr adjusted OHLCV |
-| `NewsProvider` | `FinnhubNewsProvider` (`httpx`) | `<= 50 req/min` | `/company-news` & `/quote` only; `/stock/candle` explicitly forbidden |
-| `MacroProvider` | `FredMacroProvider` (`httpx`) | `<= 100 req/min` | Default baseline series (`DGS10` 10Y Treasury, `FEDFUNDS`, `CPIAUCSL`) with ALFRED vintage support |
+| `FilingsProvider` | `SecEdgarProvider` (`edgartools` + `submissions/CIK.json`) | `<= 8 req/sec` token bucket, retry/backoff | Multi-form (`10-K`, `10-Q`, `8-K`, amendments, `Form 4`, `DEF 14A`, `SC 13D/13G`, `20-F`/`6-K`) + YTD/Q4 XBRL reconstruction; requires `OFNIR_SEC_USER_AGENT` |
+| `PricesProvider` | `TiingoPricesProvider` | `<= 45 req/hr` token bucket, retry/backoff | Incremental sync with overlap-verified split/dividend full re-sync on corporate-action drift |
+| `NewsProvider` | `FinnhubNewsProvider` | `<= 50 req/min` token bucket, retry/backoff | `/company-news` and `/quote` only (never `/stock/candle`) |
+| `MacroProvider` | `FredMacroProvider` | `<= 100 req/min` token bucket, retry/backoff | Multi-year FRED/ALFRED series with vintage `realtime_start` support |
+| `LLMClient` | `LLMRouter` + `providers/llm_adapters.py` | Provider-isolated HTTP + offline fallback | Supports Anthropic, OpenAI, Gemini (header auth `x-goog-api-key`, configurable `GEMINI_MODEL`), self-hosted `chatgpt2api` (`CHATGPT2API_BASE_URL`), local OpenAI-compatible (`OFNIR_LOCAL_LLM_BASE_URL`), or deterministic offline client; explicit primary and Bear routing via `OFNIR_PRIMARY_LLM` and `OFNIR_SECONDARY_LLM` (`auto | same | <provider>`) with schema-guided live payload hydration in `agents/pipeline.py` |
 
-## 5. API Surface (Milestone 1)
+## 5. FastAPI REST & SSE Surface (`backend/ofnir/api/app.py`)
 
-- `GET /api/health` — liveness, DB WAL status, configured provider flags, offline fixture mode status.
-- `GET /api/watchlist` — tracked tickers with latest price, `as_of_date`, and Hard Risk Gate status pill.
-- `POST /api/tickers/{symbol}/analyze` — runs pipeline stages and streams progress via FastAPI native `EventSourceResponse` (SSE events: `stage_start`, `stage_complete`, `dossier_ready`, `error`).
-- `GET /api/tickers/{symbol}/dossier` — latest persisted dossier snapshot (identity, quant metrics, Reverse-DCF defaults, scenarios, risk gate, provenance badges, news/macro context, qualitative placeholder in M1 / populated in M2).
-- `POST /api/tickers/{symbol}/recalculate` — stateless, instant (<20ms) deterministic Reverse-DCF & `12m/3y/5y` scenario recalculation for interactive UI sliders without re-fetching external APIs or calling LLMs.
-- `GET /api/evidence/{cache_record_id}` — full provenance metadata + cached excerpt / filing chunk snippet (supports optional `q` FTS5 highlight query).
-- `GET /api/tickers/{symbol}/theses` & `POST /api/tickers/{symbol}/theses` — read and append immutable Thesis Checkpoints.
+- `GET /api/health` - service status, fixture mode, DB health, provider configuration summary, and active `primary_llm` / `secondary_llm` routes.
+- `GET /api/watchlist` - tracked securities with latest price, risk status, and last run timestamp.
+- `POST /api/tickers/{symbol}/analyze` - native FastAPI `EventSourceResponse` SSE stream emitting pipeline stage progress (`data_cache`, `deterministic_quant`, `hard_risk_gate`, `qualitative_agents`, `dossier_ready`) and final dossier payload.
+- `GET /api/tickers/{symbol}/dossier` - latest persisted dossier (fundamentals, valuation, risk gate, qualitative claims, verification summary, freshness).
+- `POST /api/tickers/{symbol}/recalculate` - instant deterministic Reverse-DCF & scenario recalculation for custom WACC, terminal growth, and fade assumptions.
+- `GET /api/evidence/{cache_record_id}` - raw source provenance metadata, filing chunks, and excerpts for the UI Evidence Drawer.
+- `GET /api/tickers/{symbol}/theses` & `POST /api/tickers/{symbol}/theses` - versioned immutable thesis checkpoints and automated thesis-health assessment.
+- `GET /api/discovery/screen` & `POST /api/discovery/screen` - broad-universe screening with medium-term/long-term rankings and compounder/value-trap/deterioration flags.
+- `GET /api/portfolio`, `POST /api/portfolio/evaluate`, `POST /api/portfolio/holdings`, `DELETE /api/portfolio/holdings/{symbol}` - portfolio holdings management, concentration/correlation risk, and trade action guidance.
+- `POST /api/validation/run`, `GET /api/validation/overview`, `POST /api/validation/outcomes` - 6-strategy walk-forward validation lab, experiment history, and Brier forecast calibration.
 
-## 6. Known Near-Term Constraints
+## 6. Frontend Workstation Architecture (`frontend/`)
 
-- **Single-user localhost only:** No multi-user auth, CORS locked to localhost Vite dev/preview origins.
-- **Survivorship bias boundary:** Free EOD feeds omit delisted equities; no historical strategy backtesting is exposed.
-- **LLM Qualitative Layer sequenced to Milestone 2:** Milestone 1 ships the complete deterministic, citation-backed, risk-gated vertical slice and UI workspace; Milestone 2 activates the `Bull vs. Bear & Forensics` tab with live `LLMClient` specialists, adversarial debate, and numeric citation verification.
+Nordic Editorial Quant Desk aesthetic (`#F8F9FA` light / `#0B0F14` dark, `.tabular-nums` alignment, `lucide-react` iconography) organized into four primary views (`DiscoveryView`, `DossierView` with `SynthesisTab` / `ValuationTab` / `AdversarialTab` / `ThesisTab`, `PortfolioView`, `ValidationView`), global `CommandPalette` (`Cmd/Ctrl+K`), slide-over `EvidenceDrawer`, non-overridable `RiskGateBanner`, and `ThesisDialog`. Production Vite bundle uses manual vendor chunk splitting (`charts`, `ui-primitives`, `icons-motion`, `react-vendor`).
+
+## 7. Known Near-Term Constraints
+
+- **Single-user localhost only:** No multi-user authentication; CORS targets local dev/preview origins.
+- **Survivorship-bias disclosure:** Free EOD equity providers omit delisted securities; the Validation Lab explicitly flags survivorship constraints and prioritizes prospective paper-portfolio tracking.
+- **Provisional discovery weights:** Initial medium-term and long-term QVM scoring weights are explicitly marked provisional pending empirical validation.

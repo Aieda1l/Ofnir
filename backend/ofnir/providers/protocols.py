@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field, field_validator
 
 from ofnir.storage.models import (
+    BusinessModelType,
+    CorporateAction,
     FilingChunk,
+    FilingMetadata,
     FinancialFact,
+    InsiderTransaction,
     MacroObservation,
     PriceBar,
+    SecurityMasterRecord,
 )
 
 
@@ -47,10 +52,10 @@ class NewsItem(BaseModel):
 
 
 class QuoteSnapshot(BaseModel):
-    """Latest spot price snapshot from a quote provider."""
+    """Latest spot price snapshot from a quote provider (strictly positive when present)."""
 
     ticker: str
-    price: float
+    price: float = Field(gt=0.0)
     as_of_date: str
     source: str
     cache_record_id: str = ""
@@ -71,7 +76,13 @@ class FilingsFetchResult(BaseModel):
     summary_text: str = ""
     company_name: str = ""
     cik: str = ""
+    sector: str = "Unknown"
+    industry: str = "Unknown"
+    business_model: BusinessModelType = "operating"
+    fiscal_year_end_mmdd: str | None = None
+    filings: list[FilingMetadata] = Field(default_factory=list)
     chunks: list[FilingChunk] = Field(default_factory=list)
+    insider_transactions: list[InsiderTransaction] = Field(default_factory=list)
 
 
 class FundamentalsFetchResult(BaseModel):
@@ -83,6 +94,7 @@ class FundamentalsFetchResult(BaseModel):
     raw_json: dict[str, Any] | list[Any] = Field(default_factory=dict)
     summary_text: str = ""
     facts: list[FinancialFact] = Field(default_factory=list)
+    reconciliation_warnings: list[str] = Field(default_factory=list)
 
 
 class PricesFetchResult(BaseModel):
@@ -93,6 +105,8 @@ class PricesFetchResult(BaseModel):
     raw_json: dict[str, Any] | list[Any] = Field(default_factory=dict)
     summary_text: str = ""
     bars: list[PriceBar] = Field(default_factory=list)
+    corporate_actions: list[CorporateAction] = Field(default_factory=list)
+    skipped_invalid_bars: int = 0
 
 
 class NewsFetchResult(BaseModel):
@@ -106,13 +120,14 @@ class NewsFetchResult(BaseModel):
 
 
 class QuoteFetchResult(BaseModel):
-    """Output contract for a NewsProvider spot quote fetch."""
+    """Output contract for a NewsProvider spot quote fetch (quote=None if unavailable)."""
 
     as_of_date: str
     endpoint_or_accession: str = ""
     raw_json: dict[str, Any] | list[Any] = Field(default_factory=dict)
     summary_text: str = ""
-    quote: QuoteSnapshot
+    quote: QuoteSnapshot | None = None
+    warning: str | None = None
 
 
 class MacroFetchResult(BaseModel):
@@ -125,8 +140,11 @@ class MacroFetchResult(BaseModel):
     observations: list[MacroObservation] = Field(default_factory=list)
 
 
+ProviderDeliveryStatus = Literal["ok", "stale_fallback", "degraded", "failed"]
+
+
 class ProviderFreshness(BaseModel):
-    """Freshness and provenance status for one cached provider payload."""
+    """Freshness, provenance, and degradation status for one provider payload."""
 
     provider: str
     record_type: str
@@ -136,6 +154,8 @@ class ProviderFreshness(BaseModel):
     retrieved_at: datetime
     ttl_seconds: int
     cache_hit: bool
+    status: ProviderDeliveryStatus = "ok"
+    error_message: str | None = None
 
     @field_validator("retrieved_at")
     @classmethod
@@ -149,14 +169,21 @@ class IngestionBundle(BaseModel):
     ticker: str
     company_name: str = ""
     cik: str = ""
+    as_of_date: str | None = None
     is_placeholder_fixture: bool = False
+    security_master: SecurityMasterRecord | None = None
+    filings: list[FilingMetadata] = Field(default_factory=list)
     financial_facts: list[FinancialFact] = Field(default_factory=list)
     price_bars: list[PriceBar] = Field(default_factory=list)
+    corporate_actions: list[CorporateAction] = Field(default_factory=list)
+    insider_transactions: list[InsiderTransaction] = Field(default_factory=list)
     filing_chunks: list[FilingChunk] = Field(default_factory=list)
     news_items: list[NewsItem] = Field(default_factory=list)
     quote: QuoteSnapshot | None = None
     macro_observations: list[MacroObservation] = Field(default_factory=list)
     freshness: list[ProviderFreshness] = Field(default_factory=list)
+    reconciliation_warnings: list[str] = Field(default_factory=list)
+    provider_errors: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("ticker")
     @classmethod

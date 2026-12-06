@@ -587,7 +587,8 @@ def test_finnhub_live_adapter_handles_null_fields() -> None:
     assert news.items[0].headline == ""
     assert news.items[0].source == "Finnhub"
     quote = provider.fetch_quote("MSFT")
-    assert quote.quote.price == 0.0
+    assert quote.quote is None
+    assert quote.warning is not None
 
 
 def test_fred_live_adapter_passes_alfred_params_and_skips_missing() -> None:

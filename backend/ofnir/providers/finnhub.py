@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
+from ofnir.providers.http_client import fetch_json_with_retry
 from ofnir.providers.protocols import NewsFetchResult, NewsItem, QuoteFetchResult, QuoteSnapshot
 from ofnir.providers.rate_limit import TokenBucketRateLimiter
 
@@ -21,13 +23,16 @@ def _safe_str(value: Any, default: str = "") -> str:
     return cleaned if cleaned else default
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _positive_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
-        return default
+        return None
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
-        return default
+        return None
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        return None
+    return parsed
 
 
 def _safe_timestamp_iso(value: Any) -> str:
@@ -77,15 +82,12 @@ class FinnhubNewsProvider:
             raise ValueError("FINNHUB_API_KEY must be configured for live Finnhub requests")
         url = f"{FINNHUB_BASE_URL}{safe_path}"
         query = {**params, "token": self.api_key}
-        self.rate_limiter.acquire()
-        if self._http_client is not None:
-            response = self._http_client.get(url, params=query, timeout=30.0)
-            response.raise_for_status()
-            return response.json()
-        with httpx.Client(timeout=30.0) as client:
-            response = client.get(url, params=query)
-            response.raise_for_status()
-            return response.json()
+        return fetch_json_with_retry(
+            url,
+            params=query,
+            rate_limiters=[self.rate_limiter],
+            http_client=self._http_client,
+        )
 
     def fetch_news(self, ticker: str) -> NewsFetchResult:
         """Fetch recent company news via Finnhub /company-news."""
@@ -123,12 +125,21 @@ class FinnhubNewsProvider:
         )
 
     def fetch_quote(self, ticker: str) -> QuoteFetchResult:
-        """Fetch latest spot quote via Finnhub /quote."""
+        """Fetch latest spot quote via Finnhub /quote; never fabricate zero prices."""
         normalized = ticker.strip().upper()
         payload = self._get_json("/quote", {"symbol": normalized})
         data = payload if isinstance(payload, dict) else {}
-        price = _safe_float(data.get("c"), default=0.0)
+        price = _positive_float(data.get("c"))
         today = datetime.now(UTC).date().isoformat()
+        if price is None:
+            return QuoteFetchResult(
+                as_of_date=today,
+                endpoint_or_accession="/quote",
+                raw_json=data,
+                summary_text=f"Finnhub spot quote unavailable for {normalized}",
+                quote=None,
+                warning=f"Missing or non-positive spot quote price for {normalized}",
+            )
         quote = QuoteSnapshot(
             ticker=normalized,
             price=price,

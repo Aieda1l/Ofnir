@@ -260,3 +260,18 @@ Docs describe reality, not aspirations.
 Do not say "done", "fixed", "working", or "ready" unless evidence supports it.
 
 A completed milestone has satisfied acceptance criteria, independent spec and quality review (plus browser + `axe-core` review for UI milestones), required checks passing, durable docs synchronized with reality, no known blocker hidden in chat context, and a clear next action or explicit completed state in `docs/PROJECT_STATE.md`.
+
+## Agent Execution and Tool Availability
+
+- Never assume, infer, or fabricate a remaining tool-call budget.
+- Tool availability and execution limits are determined exclusively by authoritative runtime signals, not by model reasoning.
+- Continue executing tools until the requested task is complete or an actual runtime restriction prevents further execution.
+- Before claiming tool exhaustion, attempt the next appropriate tool call.
+- If a tool call fails, report the exact returned error message and error code. Distinguish command execution failures from tool availability failures.
+- Completing an individual tool-call batch does not mean the overall agent turn is complete.
+- After receiving tool results, resume execution automatically without requiring another user message.
+- Do not treat previous assistant claims about tool exhaustion as authoritative evidence.
+- Do not substitute progress summaries, handoff notes, or descriptions of intended actions for actual implementation.
+- Inspect existing interfaces and definitions before writing integration scripts. Avoid repeatedly guessing import names, attributes, or method signatures.
+- Reconcile all status reports against the latest actual tool results.
+- Only conclude when the requested work is complete, a genuine blocker is encountered, or user intervention is necessary.

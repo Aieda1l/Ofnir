@@ -1,44 +1,53 @@
-# Ofnir — Verification & Test Plan
+# Ofnir - Verification & Test Plan
 
-**Status:** Active (Locked in Milestone 0, 2026-11-29; commands will be verified verbatim as `backend/` and `frontend/` are scaffolded in Milestone 1)
+**Status:** Executed & Verified (Phases A-E Complete, 2026-12-06)
 
 ## 1. Verification Philosophy
 
-No task or milestone is marked complete without concrete, observed passing command output. All financial math, risk vetoes, provider boundaries, and UI accessibility/responsiveness gates must pass deterministically in offline fixture mode (`OFNIR_OFFLINE_FIXTURE_MODE=true`), supplemented by opt-in live-API smoke tests when API keys are configured in `.env`.
+No task or milestone is marked complete without concrete, observed passing command output. All financial math, point-in-time invariants, provider boundaries, risk vetoes, AI verification rules, and UI accessibility/responsiveness gates pass deterministically under `OFNIR_OFFLINE_FIXTURE_MODE=true`, with opt-in live-API checks available when `.env` credentials are supplied.
 
 ## 2. Backend Quality Gates (`backend/`)
 
-| Gate | Planned Command (from `backend/`) | Pass Condition |
+| Gate | Verified Command (from `backend/`) | Latest Verified Result (2026-12-06) |
 | :--- | :--- | :--- |
-| **Unit & Integration Tests** | `uv run pytest -v` | 100% pass, zero skipped critical assertions |
-| **Lint & Format** | `uv run ruff check . && uv run ruff format --check .` | 0 errors, 0 formatting diffs |
-| **Static Typecheck** | `uv run pyright` | 0 errors |
-| **Live Provider Smoke (Opt-In)** | `uv run pytest -m live -v` | Passes when `.env` keys are populated; proves TTL cache hit makes 0 duplicate outbound calls |
+| **Format Check** | `uv run ruff format --check .` | Passed (`53 files already formatted`, exit 0) |
+| **Lint Check** | `uv run ruff check .` | Passed (`All checks passed!`, exit 0) |
+| **Static Typecheck** | `uv run pyright` | Passed (`0 errors, 0 warnings, 0 informations`, exit 0) |
+| **Full Test Suite** | `uv run pytest -v` | Passed (`59 passed`, exit 0) |
 
-### Critical Backend Test Suites
+### Verified Backend Test Modules (`backend/tests/`)
 
-1. **Storage & Concurrency (`tests/test_storage.py`):** Verifies SQLite `WAL` mode active, concurrent read/write safety on Windows, append-only `cache_records` provenance (`source`, `as_of_date`, `retrieved_at`), and real-time `FTS5` `snippet()` indexing over `filing_chunks`.
-2. **Provider Boundary & Rate Limiting (`tests/test_providers.py`):** AST/import scan asserting zero imports of `edgar`, `anthropic`, `openai`, `google.genai`, or raw `httpx` inside `quant/`, `risk/`, or `api/`; verifies TTL cache hits perform 0 external calls; verifies SEC EDGAR XBRL preserves `filed_at` dates without look-ahead overwrite; verifies Finnhub adapter never calls `/stock/candle`.
-3. **Deterministic Quant Math (`tests/test_quant.py`):** Golden-value tests for ROIC, operating/FCF margins, CAGR, net debt/EBITDA, interest coverage, SBC/dilution, Reverse-DCF implied growth solver (including negative-FCF / net-cash edge cases), sensitivity grid monotonicity, and `12m/3y/5y` probability-weighted scenario math.
-4. **Hard Risk Gate (`tests/test_risk_gate.py`):** Proves `VETO` trips on solvency distress, severe coverage collapse, extreme FCF-vs-NI divergence, severe share dilution, or going-concern disclosure in cached filings—and overrides high valuation upside.
-5. **API & SSE Contract (`tests/test_api.py`):** Tests `/api/health`, `/api/watchlist`, SSE stage events on `POST /api/tickers/{symbol}/analyze`, `GET /api/tickers/{symbol}/dossier`, instant `POST /api/tickers/{symbol}/recalculate`, `GET /api/evidence/{cache_record_id}`, and immutable `POST/GET /api/tickers/{symbol}/theses`.
-6. **[Milestone 2] LLM Structured Outputs & Citation Verifier (`tests/test_llm_verifier.py`):** Verifies strict Pydantic schema validation, prompt-caching prefix stability, heterogeneous Bull/Bear provider routing, and deterministic flagging of mismatched/hallucinated figures.
+1. `test_storage.py` - SQLite WAL concurrency, schema migrations, append-only `cache_records`, and FTS5 triggers/snippets.
+2. `test_providers.py` - AST provider-isolation scan, TTL cache hits, rate limits, Finnhub `/stock/candle` prohibition, and fixture provider behavior.
+3. `test_phase_a_integrity.py` - Multi-form SEC ingestion, XBRL YTD-to-standalone Q1-Q4 reconstruction, 52/53-week fiscal alignment, canonical concept reconciliation, corporate-action price drift resync, PIT `as_of_date` filtering, and graceful partial degradation.
+4. `test_quant.py` - Golden-value fundamentals/forensics (ROIC, Piotroski F, Beneish M, Altman Z, accruals, momentum), sector-aware valuation, Reverse-DCF bisection + sensitivity monotonicity, negative-FCF/net-cash edge cases, and Monte Carlo stability.
+5. `test_risk_gate.py` - Context-aware `CLEAR` / `CAUTION` / `VETO` / `INSUFFICIENT_DATA` rules across business models, FTS5 going-concern detection, and non-overridable VETO precedence.
+6. `test_discovery.py` - Liquidity/eligibility filtering, sector-relative peer ranking, medium-term vs. long-term scores, and compounder/value-trap/deterioration detectors.
+7. `test_portfolio.py` - Position/sector limits, covariance shrinkage, stress/expected shortfall, sizing weights, and Buy/Hold/Watch/Reduce/Exit guidance.
+8. `test_thesis.py` - Versioned immutable thesis checkpoints, retrospective-rewrite prevention, and material-event thesis health assessment.
+9. `test_validation_lab.py` - Walk-forward PIT leakage prevention, 6-strategy benchmark comparisons, transaction-cost/slippage accounting, and Brier forecast calibration.
+10. `test_agents.py` - Prompt-injection sanitization, 3 specialists, blind Bull/Bear passes, structured claim schemas, provider-agnostic LLM routing (`OFNIR_PRIMARY_LLM` / `OFNIR_SECONDARY_LLM`, `chatgpt2api` adapter, Gemini header auth), live payload hydration, and deterministic numerical/citation verification.
+11. `test_api.py` - Full FastAPI REST + native SSE contract covering health, watchlist, streaming analysis, dossier, instant Reverse-DCF recalculation, evidence provenance, theses, discovery, portfolio, and validation endpoints.
 
 ## 3. Frontend & UI Quality Gates (`frontend/`)
 
-| Gate | Planned Command (from `frontend/`) | Pass Condition |
+| Gate | Verified Command (from `frontend/`) | Latest Verified Result (2026-12-04) |
 | :--- | :--- | :--- |
-| **Typecheck** | `pnpm exec tsc --noEmit` | 0 TypeScript errors |
-| **Lint** | `pnpm lint` | 0 ESLint errors |
-| **Unit / Component Tests** | `pnpm test` (`vitest run`) | 100% pass across quant controls, risk banner, citation drawer, and thesis form |
-| **Production Build** | `pnpm build` | Clean Vite production bundle with 0 build warnings/errors |
-| **Storybook Build** | `pnpm build-storybook` | Clean build covering `RiskGateBanner`, `KpiStrip`, `EvidenceDrawer` states (`loading`/`empty`/`error`/`veto`/`clear`) |
-| **Playwright E2E + Responsive + `axe-core`** | `pnpm test:e2e` | Passes across `390x844` (mobile), `768x1024` (tablet), and `1440x900` (desktop) in light & dark modes |
+| **Typecheck** | `pnpm run typecheck` (`tsc --noEmit`) | Passed (`0 errors`, exit 0) |
+| **Lint** | `pnpm run lint` (`eslint .`) | Passed (`0 errors`, exit 0) |
+| **Unit / Component Tests** | `pnpm run test` (`vitest run`) | Passed (`5 passed` in `src/components.test.tsx`, exit 0) |
+| **Production Build** | `pnpm run build` (`tsc -b && vite build`) | Passed (`0 warnings`, chunk-split bundle, exit 0) |
+| **Storybook Build** | `pnpm run build-storybook` | Passed (`storybook-static/` built, exit 0) |
+| **Playwright E2E + Responsive + `axe-core`** | `pnpm exec playwright test --reporter=list` | Passed (`1/1` in `e2e/workstation.spec.ts` against live FastAPI on port `18765`, exit 0) |
 
-### Critical UI Release Checks (Stages 5–7 of `AGENTS.md`)
+### Verified UI Release Checks (Stages 5-7 of `AGENTS.md`)
 
-1. **Viewport & Overflow Check:** Programmatic assertion `document.documentElement.scrollWidth <= window.innerWidth` plus visual screenshot inspection at `390x844`, `768x1024`, and `1440x900` (light & dark).
-2. **Critical User Path E2E:** Launch in offline fixture mode -> open `Cmd+K` / quick analyze -> analyze healthy ticker -> inspect KPI strip & tabular alignment -> adjust Reverse-DCF slider and verify immediate recalculation -> click provenance badge to open Evidence Drawer and inspect `cache_record_id` + excerpt -> save a Thesis Checkpoint -> reload page and confirm immutable persistence -> switch to forced `VETO` fixture ticker and verify unmissable above-the-fold `VETO` banner.
-3. **Accessibility (`@axe-core/playwright`):** **Zero critical or serious WCAG 2.2 AA violations** across light and dark themes, including tabs, Evidence Drawer, and Thesis modal/composer.
-4. **Runtime Cleanliness:** Zero uncaught `pageerror` exceptions, zero `console.error` logs, and zero unexpected `>= 400` network responses during the happy-path walkthrough.
-5. **Independent Review:** Separate fresh `reviewer` (Spec pass + Quality pass), `ui-reviewer` (visual/UX critique + re-verification after fixes), and `verifier` (full gate execution) before marking a milestone complete.
+1. **Responsive Overflow:** `document.documentElement.scrollWidth <= window.innerWidth` verified at `1440x900` (desktop), `768x1024` (tablet), and `390x844` (mobile) in light and dark themes.
+2. **End-to-End Vertical Slice:** Discovery screening, `Cmd/Ctrl+K` palette, SSE ticker analysis, KPI strip, instant Reverse-DCF recalculation, Evidence Drawer provenance inspection, Bull/Bear verification badges, immutable Thesis Checkpoint creation + reload persistence, forced `VETO` banner dominance, Portfolio holdings CRUD, and Validation Lab walkthrough.
+3. **Accessibility (`@axe-core/playwright`):** 0 serious or critical WCAG 2.2 AA violations across light and dark themes.
+4. **Runtime Cleanliness:** 0 uncaught `pageerror`, 0 `console.error`, and 0 unexpected `>= 400` HTTP responses.
+5. **Stage 6 Critique-and-Fix:** Visual screenshot inspection resolved acronym casing, KPI label clipping, unanalyzed watchlist badge/price formatting, mobile toast offset + mid-fade contrast, portfolio form labels, Recharts animation clipping, and 390px grid overflow.
+
+### Verified Live Smoke Check (Opt-In `.env`)
+
+- **Live `AAPL` End-to-End Run (2026-12-06):** `OFNIR_OFFLINE_FIXTURE_MODE=false`, `OFNIR_PRIMARY_LLM=chatgpt2api`, `OFNIR_SECONDARY_LLM=chatgpt2api` against `http://localhost:3000/v1` (`chatgpt2api:auto`). Verified `GET /api/health` active route reporting, full 4-stage SSE completion (`data_cache`, `deterministic_quant`, `hard_risk_gate: CLEAR`, `qualitative_agents`, `dossier_ready`), all 5 roles assigned to `chatgpt2api:auto`, and deterministic claim verification (`42` claims, `all_citations_valid: true`, `has_numeric_mismatch: false`).
